@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Звіт про землетруси</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; color: #111; background: #fff; }
+h1, h2 { color: #14365c; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
+th, td { border: 1px solid #777; padding: 6px 8px; text-align: left; }
+th { background: #e6eef7; }
+p { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1>Звіт про землетруси: {{.Region}}</h1>
+<p>Варіант №7 «Землетруси». Походження набору: {{.Source}}. Режим запуску: {{.Mode}}.<br>
+Дані отримано: {{.Obtained}}. Звіт створено: {{.Created}}.</p>
+
+<h2>Усі значення</h2>
+<table>
+<tr><th>№</th><th>Магнітуда</th></tr>
+{{range .Values}}<tr><td>{{.Pos}}</td><td>{{printf "%.1f" .Value}}</td></tr>
+{{end}}</table>
+
+<h2>Категорії</h2>
+<table>
+<tr><th>Категорія</th><th>Кількість</th></tr>
+{{range .Categories}}<tr><td>{{.Name}}</td><td>{{.Count}}</td></tr>
+{{end}}</table>
+
+<h2>Повтори</h2>
+{{if .Repeats}}<table>
+<tr><th>Магнітуда</th><th>Разів</th></tr>
+{{range .Repeats}}<tr><td>{{printf "%.1f" .Value}}</td><td>{{.Count}}</td></tr>
+{{end}}</table>{{else}}<p>Повторів немає.</p>{{end}}
+
+<h2>Підсумки</h2>
+<table>
+<tr><th>Показник</th><th>Значення</th></tr>
+<tr><td>Кількість</td><td>{{.Stats.Count}}</td></tr>
+<tr><td>Сума магнітуд (технічний показник)</td><td>{{printf "%.2f" .Stats.Sum}}</td></tr>
+<tr><td>Мінімум</td><td>{{printf "%.1f" .Stats.Min}}</td></tr>
+<tr><td>Максимум</td><td>{{printf "%.1f" .Stats.Max}}</td></tr>
+<tr><td>Середнє</td><td>{{printf "%.2f" .Stats.Average}}</td></tr>
+</table>
+<p>Категорії: слабкий — менше 4.0; помірний — від 4.0; сильний — від 6.0; дуже сильний — від 8.0.
+Магнітуди, мінімум і максимум показано з одним знаком після крапки, суму та середнє — з двома. Обчислення виконуються без попереднього округлення.</p>
+</body>
+</html>

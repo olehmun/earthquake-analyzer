@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ import (
 	"github.com/compilyator/VNTU_GoLang/labs/Lab2Data/earthquakes"
 	"github.com/olehmun/earthquake-analyzer/analyzer"
 	"github.com/olehmun/earthquake-analyzer/dataset"
+	"github.com/olehmun/earthquake-analyzer/report"
 )
 
 const (
@@ -36,9 +38,9 @@ const helpText = appName + ` - варіант №7 "Землетруси"
 const analyzeHelp = appName + ` - варіант №7 "Землетруси"
 
 Режим online (типовий):
-  analyze --count N --subject НАЗВА [--seed S] [--save ФАЙЛ]
+  analyze --count N --subject НАЗВА [--seed S] [--save ФАЙЛ] [--report ФАЙЛ]
 Режим offline:
-  analyze --mode offline [--input ФАЙЛ]
+  analyze --mode offline [--input ФАЙЛ] [--report ФАЙЛ]
 
   --mode     online або offline
   --count    кількість значень, від 5 до 100
@@ -46,6 +48,7 @@ const analyzeHelp = appName + ` - варіант №7 "Землетруси"
   --seed     число для відтворюваної генерації
   --save     новий JSON-файл (наявний не перезаписується)
   --input    вхідний JSON-файл, типово dataset.json
+  --report   новий HTML-звіт (наявний не перезаписується)
 `
 
 func main() {
@@ -88,6 +91,7 @@ func runAnalyze(args []string) int {
 	mode := fs.String("mode", "online", "")
 	save := fs.String("save", "", "")
 	input := fs.String("input", "dataset.json", "")
+	html := fs.String("report", "", "")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -102,6 +106,9 @@ func runAnalyze(args []string) int {
 
 	passed := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { passed[f.Name] = true })
+	if passed["report"] && *html == "" {
+		return fail(exitUsage, "--report порожній")
+	}
 	switch *mode {
 	case "offline":
 		for _, name := range []string{"count", "subject", "seed", "save"} {
@@ -112,13 +119,16 @@ func runAnalyze(args []string) int {
 		if *input == "" {
 			return fail(exitUsage, "--input порожній")
 		}
-		return runOffline(*input)
+		return runOffline(*input, *html)
 	case "online":
 		if passed["input"] {
 			return fail(exitUsage, "--input заборонений у режимі online")
 		}
 		if passed["save"] && *save == "" {
 			return fail(exitUsage, "--save порожній")
+		}
+		if passed["save"] && passed["report"] && samePath(*save, *html) {
+			return fail(exitUsage, "--save і --report не можуть вказувати на один файл")
 		}
 	default:
 		return fail(exitUsage, "невідомий режим %q", *mode)
@@ -155,18 +165,25 @@ func runAnalyze(args []string) int {
 		return fail(exitData, "аналіз: %v", err)
 	}
 
-	var data []byte
+	set := dataset.Dataset{
+		Ver: dataset.Version, Var: dataset.Variant, Region: region,
+		Src: dataset.SourceGenerator, Time: time.Now().Truncate(time.Second),
+		Values: values,
+	}
+	if passed["seed"] {
+		set.Seed = seed
+	}
+
+	// Обидва файли готуються повністю ще до запису.
+	var data, page []byte
 	if passed["save"] {
-		set := dataset.Dataset{
-			Ver: dataset.Version, Var: dataset.Variant, Region: region,
-			Src: dataset.SourceGenerator, Time: time.Now().Truncate(time.Second),
-			Values: values,
-		}
-		if passed["seed"] {
-			set.Seed = seed
-		}
 		if data, err = dataset.Encode(set); err != nil {
 			return fail(exitData, "JSON: %v", err)
+		}
+	}
+	if passed["report"] {
+		if page, err = report.Render(set, "online", time.Now()); err != nil {
+			return fail(exitData, "звіт: %v", err)
 		}
 	}
 
@@ -177,21 +194,49 @@ func runAnalyze(args []string) int {
 		}
 		fmt.Println("Набір збережено:", *save)
 	}
+	if passed["report"] {
+		if err := dataset.WriteNew(*html, page); err != nil {
+			if passed["save"] {
+				return fail(exitData, "запис звіту: %v (JSON уже створено: %s)", err, *save)
+			}
+			return fail(exitData, "запис звіту: %v", err)
+		}
+		fmt.Println("Звіт збережено:", *html)
+	}
 	return exitOK
 }
 
+// samePath перевіряє, чи два шляхи вказують на один файл.
+func samePath(a, b string) bool {
+	x, errX := filepath.Abs(a)
+	y, errY := filepath.Abs(b)
+	return errX == nil && errY == nil && strings.EqualFold(x, y)
+}
+
 // runOffline аналізує збережений набір без виклику генератора.
-func runOffline(path string) int {
-	set, err := dataset.Load(path)
+func runOffline(input, html string) int {
+	set, err := dataset.Load(input)
 	if err != nil {
-		return fail(exitData, "читання %s: %v", path, err)
+		return fail(exitData, "читання %s: %v", input, err)
 	}
 	series, err := set.Series()
 	if err != nil {
 		return fail(exitData, "аналіз: %v", err)
 	}
+	var page []byte
+	if html != "" {
+		if page, err = report.Render(set, "offline", time.Now()); err != nil {
+			return fail(exitData, "звіт: %v", err)
+		}
+	}
 	fmt.Println("Режим: offline, джерело:", set.Src, "отримано:", set.Time.Format(time.RFC3339))
 	printReport(set.Region, set.Values, series)
+	if html != "" {
+		if err := dataset.WriteNew(html, page); err != nil {
+			return fail(exitData, "запис звіту: %v", err)
+		}
+		fmt.Println("Звіт збережено:", html)
+	}
 	return exitOK
 }
 
