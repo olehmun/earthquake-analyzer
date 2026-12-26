@@ -7,10 +7,12 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/compilyator/VNTU_GoLang/labs/Lab2Data/earthquakes"
 	"github.com/olehmun/earthquake-analyzer/analyzer"
+	"github.com/olehmun/earthquake-analyzer/dataset"
 )
 
 const (
@@ -26,17 +28,24 @@ const (
 const helpText = appName + ` - варіант №7 "Землетруси"
 
 Команди:
-  analyze --count N --subject НАЗВА [--seed S]   аналіз магнітуд
-  help                                           довідка
-  version                                        версія програми
+  analyze [прапорці]   аналіз магнітуд (див. analyze -h)
+  help                 довідка
+  version              версія програми
 `
 
 const analyzeHelp = appName + ` - варіант №7 "Землетруси"
 
-Використання: analyze --count N --subject НАЗВА [--seed S]
-  --count    кількість значень, від 5 до 100 (обов'язковий)
-  --subject  назва регіону, до 100 символів (обов'язковий)
+Режим online (типовий):
+  analyze --count N --subject НАЗВА [--seed S] [--save ФАЙЛ]
+Режим offline:
+  analyze --mode offline [--input ФАЙЛ]
+
+  --mode     online або offline
+  --count    кількість значень, від 5 до 100
+  --subject  назва регіону, до 100 символів
   --seed     число для відтворюваної генерації
+  --save     новий JSON-файл (наявний не перезаписується)
+  --input    вхідний JSON-файл, типово dataset.json
 `
 
 func main() {
@@ -76,6 +85,9 @@ func runAnalyze(args []string) int {
 	count := fs.Int("count", 0, "")
 	subject := fs.String("subject", "", "")
 	seed := fs.Int64("seed", 0, "")
+	mode := fs.String("mode", "online", "")
+	save := fs.String("save", "", "")
+	input := fs.String("input", "dataset.json", "")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -90,6 +102,27 @@ func runAnalyze(args []string) int {
 
 	passed := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { passed[f.Name] = true })
+	switch *mode {
+	case "offline":
+		for _, name := range []string{"count", "subject", "seed", "save"} {
+			if passed[name] {
+				return fail(exitUsage, "--%s заборонений у режимі offline", name)
+			}
+		}
+		if *input == "" {
+			return fail(exitUsage, "--input порожній")
+		}
+		return runOffline(*input)
+	case "online":
+		if passed["input"] {
+			return fail(exitUsage, "--input заборонений у режимі online")
+		}
+		if passed["save"] && *save == "" {
+			return fail(exitUsage, "--save порожній")
+		}
+	default:
+		return fail(exitUsage, "невідомий режим %q", *mode)
+	}
 	if !passed["count"] || !passed["subject"] {
 		return fail(exitUsage, "потрібні прапорці --count і --subject")
 	}
@@ -122,7 +155,43 @@ func runAnalyze(args []string) int {
 		return fail(exitData, "аналіз: %v", err)
 	}
 
+	var data []byte
+	if passed["save"] {
+		set := dataset.Dataset{
+			Ver: dataset.Version, Var: dataset.Variant, Region: region,
+			Src: dataset.SourceGenerator, Time: time.Now().Truncate(time.Second),
+			Values: values,
+		}
+		if passed["seed"] {
+			set.Seed = seed
+		}
+		if data, err = dataset.Encode(set); err != nil {
+			return fail(exitData, "JSON: %v", err)
+		}
+	}
+
 	printReport(region, values, series)
+	if passed["save"] {
+		if err := dataset.WriteNew(*save, data); err != nil {
+			return fail(exitData, "запис: %v", err)
+		}
+		fmt.Println("Набір збережено:", *save)
+	}
+	return exitOK
+}
+
+// runOffline аналізує збережений набір без виклику генератора.
+func runOffline(path string) int {
+	set, err := dataset.Load(path)
+	if err != nil {
+		return fail(exitData, "читання %s: %v", path, err)
+	}
+	series, err := set.Series()
+	if err != nil {
+		return fail(exitData, "аналіз: %v", err)
+	}
+	fmt.Println("Режим: offline, джерело:", set.Src, "отримано:", set.Time.Format(time.RFC3339))
+	printReport(set.Region, set.Values, series)
 	return exitOK
 }
 
