@@ -77,7 +77,7 @@ func (s Series) Statistics() Statistics {
 
 // Categories повертає категорії у сталому порядку.
 func (s Series) Categories() []Category {
-	result := []Category{{Name: "слабкий"}, {Name: "середній"}, {Name: "сильний"}, {Name: "дуже сильний"}}
+	result := []Category{{Name: "слабкий"}, {Name: "помірний"}, {Name: "сильний"}, {Name: "дуже сильний"}}
 	for _, m := range s.values {
 		switch {
 		case m < 4.0:
