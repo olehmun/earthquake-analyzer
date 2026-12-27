@@ -137,7 +137,7 @@ func printReport(region string, values []float64, series analyzer.Series) {
 
 	fmt.Println("Категорії:")
 	for _, c := range series.Categories() {
-		fmt.Printf("%s - %d\n", c.Name, c.Count)
+		fmt.Printf("%s - %d\n", c.Category, c.Count)
 	}
 
 	fmt.Println("Повтори:")
