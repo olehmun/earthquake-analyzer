@@ -7,6 +7,8 @@ import (
 
 	"fmt"
 
+	"encoding/json"
+
 	"io"
 
 	"os"
@@ -49,7 +51,7 @@ const helpText = appName + ` - варіант №7 "Землетруси"
 Команди:
 
 analyze [прапорці] аналіз магнітуд (див. analyze -h)
-
+export-events [прапорці]  експорт подій у JSON (див. export-events -h)
 help довідка
 
 version версія програми
@@ -93,7 +95,6 @@ func main() {
 }
 
 // run вибирає підкоманду та повертає код завершення.
-
 func run(args []string) int {
 
 	if len(args) > 0 && args[0] == "--" {
@@ -113,6 +114,8 @@ func run(args []string) int {
 	case "analyze":
 
 		return runAnalyze(args[1:])
+	case "export-events":
+		return runExportEvents(args[1:])
 
 	case "help", "version":
 
@@ -488,5 +491,98 @@ func fail(code int, format string, a ...any) int {
 	fmt.Fprintf(os.Stderr, "Помилка: "+format+"\n", a...)
 
 	return code
+}
 
+const exportHelp = appName + ` - експорт подій у JSON
+
+Використання:
+  export-events --input ФАЙЛ --output ФАЙЛ
+  export-events ВХІДНИЙ_ФАЙЛ ВИХІДНИЙ_ФАЙЛ
+
+  --input   вхідний JSON-файл набору
+  --output  новий вихідний JSON-файл (наявний не перезаписується)
+`
+
+type exportedEvent struct {
+	Number    int     `json:"number"`
+	Magnitude float64 `json:"magnitude"`
+	Category  string  `json:"category"`
+}
+
+func runExportEvents(args []string) int {
+	fs := flag.NewFlagSet("export-events", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	input := fs.String("input", "", "")
+	output := fs.String("output", "", "")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Print(exportHelp)
+			return exitOK
+		}
+		return fail(exitUsage, "%v", err)
+	}
+
+	passed := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { passed[f.Name] = true })
+
+	var inPath, outPath string
+	if passed["input"] || passed["output"] {
+		if fs.NArg() > 0 {
+			return fail(exitUsage, "зайві аргументи: %q", fs.Args())
+		}
+		if !passed["input"] || !passed["output"] {
+			return fail(exitUsage, "потрібні прапорці --input і --output")
+		}
+		inPath = *input
+		outPath = *output
+	} else {
+		if fs.NArg() != 2 {
+			return fail(exitUsage, "потрібні шляхи до вхідного й вихідного JSON-файлів")
+		}
+		inPath = fs.Arg(0)
+		outPath = fs.Arg(1)
+	}
+
+	if strings.TrimSpace(inPath) == "" {
+		return fail(exitUsage, "шлях до вхідного файлу порожній")
+	}
+	if strings.TrimSpace(outPath) == "" {
+		return fail(exitUsage, "шлях до вихідного файлу порожній")
+	}
+	if samePath(inPath, outPath) {
+		return fail(exitUsage, "вхідний і вихідний файли не можуть збігатися")
+	}
+
+	set, err := dataset.Load(inPath)
+	if err != nil {
+		return fail(exitData, "читання %s: %v", inPath, err)
+	}
+	if _, err := set.Series(); err != nil {
+		return fail(exitData, "аналіз: %v", err)
+	}
+
+	events := make([]exportedEvent, 0, len(set.Values))
+	for i, v := range set.Values {
+		m := analyzer.Magnitude(v)
+		events = append(events, exportedEvent{
+			Number:    i + 1,
+			Magnitude: v,
+			Category:  m.Category().String(),
+		})
+	}
+
+	data, err := json.MarshalIndent(events, "", "  ")
+	if err != nil {
+		return fail(exitData, "JSON: %v", err)
+	}
+	data = append(data, '\n')
+
+	if err := dataset.WriteNew(outPath, data); err != nil {
+		return fail(exitData, "запис: %v", err)
+	}
+
+	fmt.Println("Події збережено:", outPath)
+	return exitOK
 }
